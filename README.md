@@ -17,11 +17,12 @@ How it stays fast:
 - The first four characters always expand to six decimal digits, so they
   are kept aside as a small head value while the body is accumulated left
   to right as read; the parts combine at line end via `10^6 mod 97 = 27`.
-- The body accumulator is reduced mod 97 only when it passes 8e13, keeping
-  every intermediate exact in a double (below 2^53) with just a handful of
-  mod operations per line.
-- A line known to be invalid is skipped to its newline with
-  `Buffer.indexOf` (native memchr) instead of a JS byte loop.
+- The body accumulator is reduced mod 97 only when it passes 10^7, so
+  every intermediate stays a small integer (below 2^30) with just a
+  handful of mod operations per line; digit runs are consumed four at a
+  time when possible, falling back to pairs and singles.
+- A line known to be invalid is skipped to its newline with a tight scan
+  instead of being validated byte by byte.
 - Answers go into a preallocated output buffer; no per-line strings.
 
 ## Run

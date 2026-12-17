@@ -11,14 +11,18 @@ import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 // as it is read and the two parts are combined at the end of the line:
 //   total mod 97 = (body mod 97) * (10^6 mod 97) + head  (mod 97)
 //                = (body mod 97) * 27 + head             (mod 97)
-// The body accumulator is only reduced when it grows past 8e13, so the next
-// step (x100 + 35 at most) stays below 2^53 and every integer is exact;
-// that is a handful of mod operations per line instead of one per character.
-// As soon as a line is known to be invalid (bad leading letters, a letter
-// among the check digits, a stray character, or length past 34) the rest of
-// the line is skipped with Buffer.indexOf, a native memchr, instead of
-// walking it byte by byte in JS. Answers are written into a preallocated
-// output buffer that doubles only if a test full of empty lines needs it.
+// The body accumulator is reduced mod 97 only when it passes 10^7, so the
+// next step (x100 + 35 at most) stays under 2^30: every intermediate is a
+// small integer (a V8 SMI), never a double, and there are only a handful
+// of mod operations per line instead of one per character. Digit runs are
+// consumed four at a time when possible (the usual group-of-four layout),
+// falling back to pairs and singles; a four-digit step reduces first at a
+// lower threshold so its x10000 also stays a small integer. As soon as a
+// line is known to be invalid (bad leading letters, a letter among the
+// check digits, a stray character, or length past 34) the rest of the line
+// is skipped by a tight scan for the newline. Answers are written into a
+// preallocated output buffer that doubles only if a test full of empty
+// lines needs it.
 
 const inDir = process.env.MAKEFUN_INPUT_DIR || '/input';
 const outDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
@@ -54,13 +58,12 @@ while (i < n) {
     out[o++] = 76; out[o++] = 73; out[o++] = 68; out[o++] = 10;
     continue;
   }
-  let v0 = VAL[b];
+  const v0 = VAL[b];
   if (v0 < 10 || v0 === 255) {
     out[o++] = 88; out[o++] = 88; out[o++] = 32;
     out[o++] = 73; out[o++] = 78; out[o++] = 86; out[o++] = 65;
     out[o++] = 76; out[o++] = 73; out[o++] = 68; out[o++] = 10;
-    const j = buf.indexOf(10, i);
-    i = j < 0 ? n : j + 1;
+    while (i < n && buf[i++] !== 10) {}
     continue;
   }
   const cc0 = b >= 97 ? b - 32 : b;
@@ -85,8 +88,7 @@ while (i < n) {
     out[o++] = 88; out[o++] = 88; out[o++] = 32;
     out[o++] = 73; out[o++] = 78; out[o++] = 86; out[o++] = 65;
     out[o++] = 76; out[o++] = 73; out[o++] = 68; out[o++] = 10;
-    const j = buf.indexOf(10, i);
-    i = j < 0 ? n : j + 1;
+    while (i < n && buf[i++] !== 10) {}
     continue;
   }
   const cc1 = b >= 97 ? b - 32 : b;
@@ -102,8 +104,7 @@ while (i < n) {
     const d = VAL[b];
     if (d > 9) {
       ok = false;
-      const j = buf.indexOf(10, i);
-      i = j < 0 ? n : j + 1;
+      while (i < n && buf[i++] !== 10) {}
       break;
     }
     head += k === 0 ? d * 10 : d;
@@ -116,17 +117,71 @@ while (i < n) {
     let bad = false;
     while (i < n) {
       b = buf[i++];
-      if (b === 10) break;
+      const d = b - 48;
+      if ((d >>> 0) <= 9) {
+        // Digit: try to take four at once, then two, then one.
+        if (i + 2 < n) {
+          const d2 = buf[i] - 48;
+          if ((d2 >>> 0) <= 9) {
+            const d3 = buf[i + 1] - 48;
+            const d4 = buf[i + 2] - 48;
+            if ((d3 >>> 0) <= 9 && (d4 >>> 0) <= 9) {
+              i += 3;
+              len += 4;
+              if (len > 34) {
+                bad = true;
+                while (i < n && buf[i++] !== 10) {}
+                break;
+              }
+              if (acc > 100000) acc %= 97;
+              acc = acc * 10000 + ((d * 10 + d2) * 10 + d3) * 10 + d4;
+              continue;
+            }
+            i++;
+            len += 2;
+            if (len > 34) {
+              bad = true;
+              while (i < n && buf[i++] !== 10) {}
+              break;
+            }
+            if (acc > 10000000) acc %= 97;
+            acc = acc * 100 + d * 10 + d2;
+            continue;
+          }
+        } else if (i < n) {
+          const d2 = buf[i] - 48;
+          if ((d2 >>> 0) <= 9) {
+            i++;
+            len += 2;
+            if (len > 34) {
+              bad = true;
+              while (i < n && buf[i++] !== 10) {}
+              break;
+            }
+            if (acc > 10000000) acc %= 97;
+            acc = acc * 100 + d * 10 + d2;
+            continue;
+          }
+        }
+        if (++len > 34) {
+          bad = true;
+          while (i < n && buf[i++] !== 10) {}
+          break;
+        }
+        if (acc > 10000000) acc %= 97;
+        acc = acc * 10 + d;
+        continue;
+      }
       if (b === 32) continue;
+      if (b === 10) break;
       const v = VAL[b];
       if (v === 255 || ++len > 34) {
         bad = true;
-        const j = buf.indexOf(10, i);
-        i = j < 0 ? n : j + 1;
+        while (i < n && buf[i++] !== 10) {}
         break;
       }
-      if (acc > 80000000000000) acc %= 97;
-      acc = acc * (v > 9 ? 100 : 10) + v;
+      if (acc > 10000000) acc %= 97;
+      acc = acc * 100 + v;
     }
     valid = !bad && len >= 15 && ((acc % 97) * 27 + head) % 97 === 1;
   }
